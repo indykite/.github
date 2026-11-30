@@ -37,6 +37,9 @@ REPO_URL="${REPO_URL%.git}"
 REPO_URL="${REPO_URL/git@github.com:/https://github.com/}"
 REPO_SLUG="${REPO_URL#https://github.com/}"
 
+# dependency prep below must not inherit the git hook's index or repo
+unset GIT_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_WORK_TREE
+
 # A short, human-facing description of what this repo/project is, safe to show in a report that
 # may be shared with customers. Prefers the GitHub repo description (via 'gh'), falling back to
 # the first descriptive paragraph of the root README.
@@ -156,6 +159,19 @@ if command -v yarn >/dev/null 2>&1; then
     done < <(find "${REPO_ROOT}" \( -path '*/.git' -o -path '*/.terraform' -o -path '*/.terragrunt-cache' -o -path '*/node_modules' \) -prune -o -name yarn.lock -print0 || true)
 fi
 
+# pnpm and yarn lockfiles carry no licenses, so a scan without 'node_modules' yields a stub report
+while IFS= read -r -d '' js_lock; do
+    if [[ ! -d "$(dirname "${js_lock}")/node_modules" ]]; then
+        js_lock_message="install dependencies first: ${js_lock#"${REPO_ROOT}"/} present but node_modules missing"
+        if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+            echo "::warning title=trivy-license::${js_lock_message}, leaving the report untouched"
+            exit 0
+        fi
+        echo "error: ${js_lock_message}" >&2
+        exit 1
+    fi
+done < <(find "${REPO_ROOT}" \( -path '*/.git' -o -path '*/.terraform' -o -path '*/.terragrunt-cache' -o -path '*/node_modules' \) -prune -o \( -name pnpm-lock.yaml -o -name yarn.lock \) -print0 || true)
+
 REPORT_FORMAT="${REPORT_FORMAT:-md}" # md (default) or txt
 REPORT_FILE="${REPO_ROOT}/LICENSES.${REPORT_FORMAT}"
 JSON_FILE="$(mktemp -t trivy-license-XXXXXX).json"
@@ -167,7 +183,7 @@ echo "scanning ${REPO_ROOT} for 3rd-party dependency licenses..."
 # the main vuln/misconfig scan network-free): license detection for Go/npm packages often needs
 # to fetch package source when it isn't already in a warm module/dependency cache (e.g. a fresh
 # CI runner), otherwise most packages silently end up with no detected license at all.
-trivy fs --scanners license "${CONFIG_ARGS[@]}" "${SKIP_ARGS[@]}" --exit-code 0 --offline-scan=false \
+trivy fs --scanners license ${CONFIG_ARGS[@]+"${CONFIG_ARGS[@]}"} "${SKIP_ARGS[@]}" --exit-code 0 --offline-scan=false \
     --format json --output "${JSON_FILE}" "${REPO_ROOT}"
 
 GENERATED_AT="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
@@ -196,8 +212,10 @@ jq -c '
           Package: (if ($lic.PkgName // "") == "" then (try pkg_of($lic.FilePath // "-") catch ($lic.FilePath // "-")) else $lic.PkgName end),
           License: ($lic.Name // "UNKNOWN"),
           Classification: ($lic.Category // "-"),
-          Severity: ($lic.Severity // "-") }]
-    | unique
+          Severity: ($lic.Severity // "-"),
+          Loose: (($lic.PkgName // "") == "") }]
+    | (map(select(.Loose)) | unique) + map(select(.Loose | not))
+    | map(del(.Loose))
   ' "${JSON_FILE}" >"${DEDUPED_JSON}"
 
 # One row per (target, package-manager type, de-duplicated license count) -- merges what Trivy's
