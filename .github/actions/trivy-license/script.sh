@@ -68,6 +68,7 @@ detect_repo_description() {
     fi
     echo "${desc}"
 }
+# shellcheck disable=SC2311 # best effort, the function never fails
 REPO_DESCRIPTION="$(detect_repo_description)"
 
 # How a human should regenerate this report: prefer the repo's own 'make trivy-licenses' target
@@ -88,6 +89,7 @@ detect_regen_cmd() {
     fi
     echo ".github/.github/actions/trivy-license/script.sh (clone '.github' as a sibling of this repo)"
 }
+# shellcheck disable=SC2311 # best effort, the function never fails
 REGEN_CMD="$(detect_regen_cmd)"
 
 CONFIG_ARGS=()
@@ -114,11 +116,12 @@ SKIP_ARGS=(
 # a custom 'GOMODCACHE', and not anything it downloads itself. On a fresh checkout (e.g. a CI
 # runner with no warm cache) that directory is empty, so every Go package silently ends up with
 # no detected license at all. Populate it upfront for every 'go.mod' found in the repo.
+# 'GOWORK=off': Trivy reads each go.mod's own versions, a go.work would download its merged ones.
 if command -v go >/dev/null 2>&1; then
     while IFS= read -r -d '' gomod; do
         gomod_dir="$(dirname "${gomod}")"
         echo "go.mod found in ${gomod_dir#"${REPO_ROOT}"/}, running 'go mod download'..."
-        (cd "${gomod_dir}" && go mod download) || echo "warning: 'go mod download' failed in ${gomod_dir}, Go license detection may be incomplete" >&2
+        (cd "${gomod_dir}" && GOWORK=off go mod download) || echo "warning: 'go mod download' failed in ${gomod_dir}, Go license detection may be incomplete" >&2
     done < <(find "${REPO_ROOT}" \( -path '*/.git' -o -path '*/.terraform' -o -path '*/.terragrunt-cache' -o -path '*/site-packages' -o -path '*/node_modules' \) -prune -o -name go.mod -print0 || true)
 fi
 
