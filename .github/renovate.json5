@@ -121,7 +121,8 @@
         ".trivy*",
         ".yamlfmt.yml",
         ".yamllint.yml",
-        "docker/Dockerfile",
+        "**/Dockerfile",
+        "**/*.Dockerfile",
         "chart/**"
       ]
     }
