@@ -1,3 +1,7 @@
+//
+// DO NOT EDIT!!!
+// Managed by GitHub Actions
+//
 // renovate.json is kept for backwards compatibility, but the main config is in renovate.json5 which supports comments
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
@@ -18,6 +22,8 @@
     "security:openssf-scorecard"
   ],
   "osvVulnerabilityAlerts": true,
+  "separateMajorMinor": true,
+  "separateMultipleMajor": true,
   "semanticCommits": "disabled",
   "commitMessagePrefix": "chore(deps): ",
   "commitMessageAction": "update",
@@ -45,8 +51,64 @@
   },
   "ignoreDeps": [],
   "ignorePaths": [],
-  // "All rules are applied, so this effectively means it's the last matching group that takes effect"
+  // the hosted Renovate GitHub App cannot run 'postUpgradeTasks' (allowedCommands is a
+  // self-hosted-only setting), so terraform-docs regeneration happens in a separate GitHub
+  // Actions workflow that pushes a fixup commit to the PR branch (see ENG-10229). Listing
+  // the bot's email here tells Renovate to keep rebasing/updating the branch despite that
+  // extra commit, instead of treating it as manually edited.
+  "gitIgnoredAuthors": [
+    "316342586+ik-code-writer[bot]@users.noreply.github.com"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Track the pinned istioctl version in the download script",
+      "managerFilePatterns": [
+        "/download-istioctl\\.sh$/"
+      ],
+      "matchStrings": [
+        "ISTIO_VERSION=\"(?<currentValue>[0-9.]+)\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "istio/istio"
+    },
+    {
+      "customType": "regex",
+      "description": "Track ArgoCD chart targetRevision values in cluster app specs",
+      "managerFilePatterns": [
+        "/(?:^|\\/)charts\\/argocd-apps\\/values\\.ya?ml$/",
+        "/^app-of-all-apps\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "targetRevision:\\s*(?<currentValue>v?[0-9]+(?:\\.[0-9]+){1,2})\\s*#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(?:\\s+registryUrl=(?<registryUrl>\\S+))?",
+        "repoURL:\\s*(?<registryUrl>\\S+)\\s*\\n\\s*chart:\\s*(?<depName>\\S+)\\s*\\n\\s*targetRevision:\\s*(?<currentValue>v?[0-9]+(?:\\.[0-9]+){1,2})\\b"
+      ],
+      "datasourceTemplate": "{{#if datasource}}{{{datasource}}}{{else}}helm{{/if}}",
+      "versioningTemplate": "helm"
+    },
+    {
+      "customType": "regex",
+      "description": "Track the pinned argocd CLI version in the argocd-sync action",
+      "managerFilePatterns": [
+        "/(?:^|\\/)\\.github\\/actions\\/argocd-sync\\/action\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "default:\\s+(?<currentValue>v?[0-9]+(?:\\.[0-9]+){1,2})\\s+#\\s+renovate:\\s+datasource=(?<datasource>[a-z-]+),depName=(?<depName>\\S+)"
+      ],
+      "datasourceTemplate": "{{{datasource}}}",
+      "depNameTemplate": "{{{depName}}}",
+      "versioningTemplate": "semver"
+    }
+  ],
+  // "All rules are applied, so this effectively means it's the last matching group that takes effect".
+  // Ordering below matters: the blanket all-minor-patch rule is intentionally declared first so
+  // every more specific rule after it (by manager, then by file) is the last match and wins.
   "packageRules": [
+    {
+      "description": "Pin pre-commit hook revisions to commit SHAs (equivalent to pre-commit autoupdate --freeze)",
+      "matchManagers": ["pre-commit"],
+      "pinDigests": true
+    },
     {
       "matchPackageNames": [
         "*"
@@ -85,6 +147,38 @@
       "groupSlug": "all-minor-patch"
     },
     {
+      "description": "Group non-major Go module updates separately from other code dependencies",
+      "groupName": "golang, non-major dependencies",
+      "groupSlug": "golang-minor-patch",
+      "matchManagers": ["gomod"],
+      "matchUpdateTypes": ["minor", "patch", "digest"]
+    },
+    {
+      "description": "Keep major Go module updates separated by module path (root + any future modules)",
+      "matchManagers": ["gomod"],
+      "matchUpdateTypes": ["major"],
+      "groupName": "golang module {{parentDir}} dependencies",
+      "groupSlug": "gomod-{{parentDir}}"
+    },
+    {
+      "description": "Group non-major Docker base image updates into their own PR, separate from ci-configs",
+      "groupName": "Docker, non-major dependencies",
+      "groupSlug": "docker-minor-patch",
+      "matchManagers": ["dockerfile"],
+      "matchUpdateTypes": ["minor", "patch", "digest"]
+    },
+    {
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "matchManagers": [
+        "argocd",
+        "custom.regex"
+      ],
+      "groupName": "{{depName}}"
+    },
+    {
       "description": "Do not create pinDigest PRs for shared internal GitHub Actions referenced by master",
       "matchManagers": [
         "github-actions"
@@ -93,10 +187,10 @@
         "pinDigest"
       ],
       "matchPackageNames": [
-        "/^indykite\\/\\.github(?:\\/.*)?$/"
+        "/^indykite\\/(?:.github|\\.github)(?:\\/.*)?$/"
       ],
       "matchDepNames": [
-        "/^indykite\\/\\.github(?:\\/\\.github\\/(?:actions|workflows)\\/.*)?$/"
+        "/^indykite\\/(?:.github|\\.github)(?:\\/\\.github\\/(?:actions|workflows)\\/.*)?$/"
       ],
       "enabled": false
     },
@@ -121,7 +215,6 @@
         ".trivy*",
         ".yamlfmt.yml",
         ".yamllint.yml",
-        "docker/Dockerfile",
         "chart/**"
       ]
     }
