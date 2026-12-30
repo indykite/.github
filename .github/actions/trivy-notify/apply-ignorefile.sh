@@ -12,12 +12,22 @@
 # When no issue key is returned, the entries reference the workflow run and still form a
 # suppression PR. Slack includes a Jira link only when a key is confirmed.
 #
+# Which reference(s) land in the statement is controlled by 'IGNOREFILE_REFERENCE' (resolved in
+# 'script.sh' from the repo's '.trivy.yaml' 'notify.ignorefile.reference', defaulting to 'jira'
+# for private repos and 'run' for public ones -- see 'script.sh' for the visibility resolution):
+#   jira - Jira issue key, falling back to the workflow run when no key was returned
+#   run  - always the workflow run, even when a Jira key was returned
+#   both - Jira issue key *and* the workflow run in the same statement, when a key was returned;
+#          falls back to the workflow run alone otherwise
+# This only affects the ignore-file statement; the Slack summary's Jira link is unaffected.
+#
 set -euo pipefail
 
 # env vars provided by the caller ('trivy-notify/action.yaml'), not by this script
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 : "${RUN_URL:?RUN_URL is required}"
 : "${IGNOREFILE:?IGNOREFILE is required}"
+: "${IGNOREFILE_REFERENCE:?IGNOREFILE_REFERENCE is required}"
 : "${JIRA_PROJECT:?JIRA_PROJECT is required}"
 : "${JIRA_TEAM:?JIRA_TEAM is required}"
 : "${SLACK_TEXT:?SLACK_TEXT is required}"
@@ -64,16 +74,22 @@ echo "jira_text=${JIRA_TEXT}" >>"${GITHUB_OUTPUT}"
 } >>"${GITHUB_OUTPUT}"
 
 IGNORE_ENTRIES_JSON="$(
-    jq -c --arg ts "${TIMESTAMP}" --arg run_url "${RUN_URL}" --arg global_key "${GLOBAL_ISSUE_KEY}" --argjson keys "${KEYS_JSON}" '
+    jq -c --arg ts "${TIMESTAMP}" --arg run_url "${RUN_URL}" --arg global_key "${GLOBAL_ISSUE_KEY}" \
+        --argjson keys "${KEYS_JSON}" --arg reference "${IGNOREFILE_REFERENCE}" '
+      def run_ref: "See workflow run: " + $run_url + "; generated " + $ts + " by trivy-notify";
+      def jira_ref($key): $key + " - auto-filed " + $ts + " by trivy-notify";
       map({
         id: .id,
         statement: (
           ($keys[.id] // $global_key // "") as $key
-          | if $key != "" then
-              $key + " - auto-filed " + $ts + " by trivy-notify"
+          | if $key == "" then
+              run_ref
+            elif $reference == "run" then
+              run_ref
+            elif $reference == "both" then
+              jira_ref($key) + "; run: " + $run_url
             else
-              "See workflow run: " + $run_url
-              + "; generated " + $ts + " by trivy-notify"
+              jira_ref($key)
             end
         )
       })

@@ -10,6 +10,7 @@
 # CVE is not re-notified on the next scheduled run.
 #
 set -euo pipefail
+shopt -s inherit_errexit # command substitutions (e.g. 'notify_value' calls below) keep '-e'
 
 # env vars provided by the caller ('trivy-notify/action.yaml'), not by this script
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
@@ -23,6 +24,7 @@ set -euo pipefail
 : "${DEFAULT_JIRA_LABELS:?DEFAULT_JIRA_LABELS is required}"
 : "${EVENT_NAME:?EVENT_NAME is required}"
 : "${GIT_REF:?GIT_REF is required}"
+: "${REPO_PRIVATE:?REPO_PRIVATE is required}"
 
 # ---- Default branch only: 'schedule' always runs on it; anything else (PRs, feature-branch
 #      pushes, tags/releases) must target it explicitly, otherwise skip all notifications ----
@@ -98,6 +100,28 @@ SLACK_MENTION="$(notify_value '.notify.slack.mention' "${DEFAULT_SLACK_MENTION}"
 JIRA_PROJECT="$(notify_value '.notify.jira.project' "${DEFAULT_JIRA_PROJECT}")"
 JIRA_TEAM="$(notify_value '.notify.jira.team' "${DEFAULT_JIRA_TEAM}")"
 
+# ---- ignore-file tracking reference: which reference(s) 'apply-ignorefile.sh' writes into each
+#      suppression entry's statement. 'jira' preserves the historical behavior (Jira ticket,
+#      falling back to the workflow run when no ticket was created); 'run' always uses the
+#      workflow run only, even if a ticket exists; 'both' includes both when a ticket exists.
+#      The default (when the repo sets no 'notify.ignorefile.reference' override) depends on the
+#      calling repo's visibility: private repos default to 'jira' (there's no reason to omit a
+#      direct ticket link internally); public repos default to 'run', so a public ignore file
+#      never exposes an internal Jira ticket reference unless the repo explicitly opts in. ----
+if [[ "${REPO_PRIVATE}" == "true" ]]; then
+    IGNOREFILE_REFERENCE_DEFAULT='jira'
+else
+    IGNOREFILE_REFERENCE_DEFAULT='run'
+fi
+IGNOREFILE_REFERENCE="$(notify_value '.notify.ignorefile.reference' "${IGNOREFILE_REFERENCE_DEFAULT}")"
+case "${IGNOREFILE_REFERENCE}" in
+jira | run | both) ;;
+*)
+    echo "::warning::Invalid notify.ignorefile.reference '${IGNOREFILE_REFERENCE}' in .trivy.yaml (expected jira, run, or both); falling back to '${IGNOREFILE_REFERENCE_DEFAULT}'"
+    IGNOREFILE_REFERENCE="${IGNOREFILE_REFERENCE_DEFAULT}"
+    ;;
+esac
+
 JIRA_LABELS_JSON="[]"
 if [[ -f .trivy.yaml ]]; then
     JIRA_LABELS_JSON="$(yq eval -o=json '.notify.jira.labels // []' .trivy.yaml 2>/dev/null || echo '[]')"
@@ -114,6 +138,7 @@ SLACK_TITLE="[SECURITY] \`${REPO_NAME}\`, \`${PACKAGE_SUMMARY}\` ${NEW_COUNT} CV
 {
     echo "slack_channel=${SLACK_CHANNEL}"
     echo "jira_project=${JIRA_PROJECT}"
+    echo "ignorefile_reference=${IGNOREFILE_REFERENCE}"
     echo "jira_team=${JIRA_TEAM}"
     echo "security_title=${SECURITY_TITLE}"
     echo "slack_title=${SLACK_TITLE}"

@@ -18,11 +18,13 @@
 #
 # On any new vulnerability: create a Jira issue through the Jira Cloud REST API using the
 # dedicated service-account token, then append an ignore-file entry per CVE (statement includes
-# the returned Jira issue key and a UTC timestamp -- see 'apply-ignorefile.sh') and
-# open a PR from a dedicated bot branch. Auto-merge is requested only when enabled by the repo,
-# and remains subject to required checks and approvals. A human removes the entry once the CVE is
-# resolved or permanently accepted. The suppression PR and Slack summary are created independently
-# of the Jira call's outcome; entries reference the workflow run when no Jira key is returned.
+# a UTC timestamp and, per the repo's 'notify.ignorefile.reference' config, the returned Jira
+# issue key, the workflow run, or both -- see 'apply-ignorefile.sh') and open a PR from a
+# dedicated bot branch. Auto-merge is requested only when enabled by the repo, and remains subject
+# to required checks and approvals. A human removes the entry once the CVE is resolved or
+# permanently accepted. The suppression PR and Slack summary are created independently of the
+# Jira call's outcome; entries fall back to the workflow run when no Jira key is returned,
+# regardless of the configured reference.
 # Before creating a Jira issue, the action searches saved filter 11525 (open vulnerabilities) for
 # an existing repo/package-version summary, regardless of the CVE count, and reuses that issue.
 #
@@ -30,10 +32,15 @@
 # a repo-scoped installation token only after new CVE entries are generated, so the resulting PR
 # triggers the repository's required checks without minting a token on routine scans.
 #
-# Per-repo Slack channel/mention and Jira project/team/labels are read from the calling repo's
-# own '.trivy.yaml', under a 'notify:' key that trivy itself ignores (verified: unknown
-# top-level config keys do not affect trivy's own parsing). Falls back to the org-wide defaults
-# (see 'script.sh') when the repo has no 'notify:' section (or a sub-key is absent).
+# Per-repo Slack channel/mention, Jira project/team/labels, and the ignore-file tracking
+# reference ('notify.ignorefile.reference': 'jira', 'run', or 'both' -- see
+# 'apply-ignorefile.sh') are read from the calling repo's own '.trivy.yaml', under a 'notify:'
+# key that trivy itself ignores (verified: unknown top-level config keys do not affect trivy's
+# own parsing). Falls back to the org-wide default (see 'script.sh') when the repo has no
+# 'notify:' section (or a sub-key is absent) -- which itself now depends on the calling repo's
+# visibility (resolved in 'trivy-notify/resolve-visibility' below): 'jira' for private repos,
+# 'run' for public ones, so a public repo never gets a Jira link in its ignore file unless it
+# explicitly opts in via 'notify.ignorefile.reference'.
 #
 name: trivy-notify
 description: Posts Slack + Jira notifications for new Trivy vulnerabilities found on a scheduled/push scan.
@@ -70,6 +77,23 @@ inputs:
 runs:
   using: composite
   steps:
+    # 'github.event.repository.private'/'.visibility' is not reliably populated for every
+    # trigger event (in particular 'schedule', this action's primary intended trigger -- unlike
+    # 'push', GitHub does not document the schedule event payload as carrying repository fields).
+    # A live API call works identically regardless of trigger type. On any lookup failure, default
+    # to 'false' (treat as public): the ignore-file reference default below must fail toward NOT
+    # exposing a Jira link rather than risk leaking one because visibility couldn't be confirmed.
+    - name: trivy-notify/resolve-visibility
+      id: visibility
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+      run: |-
+        set -euo pipefail
+        PRIVATE="$(gh api "repos/${REPO}" --jq '.private' 2>/dev/null || echo false)"
+        echo "private=${PRIVATE}" >>"${GITHUB_OUTPUT}"
+
     - name: trivy-notify/find-new-cves
       id: find
       shell: bash
@@ -88,6 +112,7 @@ runs:
         EVENT_NAME: ${{ github.event_name }}
         GIT_REF: ${{ github.ref }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        REPO_PRIVATE: ${{ steps.visibility.outputs.private }}
       run: ${{ github.action_path }}/script.sh
 
     - name: trivy-notify/jira-create
@@ -247,6 +272,7 @@ runs:
       shell: bash
       env:
         IGNOREFILE: ${{ steps.find.outputs.ignorefile }}
+        IGNOREFILE_REFERENCE: ${{ steps.find.outputs.ignorefile_reference }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         JIRA_PROJECT: ${{ steps.find.outputs.jira_project }}
         JIRA_TEAM: ${{ steps.find.outputs.jira_team }}
