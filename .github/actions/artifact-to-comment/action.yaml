@@ -61,7 +61,7 @@ runs:
         echo "HEAD_SHA=$HEAD_SHA" >> "$GITHUB_ENV"
 
     - name: Find Comment
-      uses: peter-evans/find-comment@b30e6a3c0ed37e7c023ccd3f1db5c6c0b0c23aad # v4.0.0 - https://github.com/peter-evans/find-comment/releases
+      uses: peter-evans/find-comment@7bb51b3866e660a7eb06e08a0cf7d91463c82b67 # v4.0.1 - https://github.com/peter-evans/find-comment/releases
       id: find-comment
       with:
         issue-number: ${{ env.PR_NUMBER }}
@@ -69,7 +69,7 @@ runs:
         body-includes: "<!-- artifact:${{ inputs.artifact-name }} -->"
 
     - name: Create or update Comment
-      uses: peter-evans/create-or-update-comment@e8674b075228eee787fea43ef493e45ece1004c9 # v5.0.0 - https://github.com/peter-evans/create-or-update-comment/
+      uses: peter-evans/create-or-update-comment@e9ce7558a3004160b6faead2e02f5b034f67f4ce # v5.0.2 - https://github.com/peter-evans/create-or-update-comment/
       env:
         JOB_PATH: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ env.PREVIOUS_JOB_ID }}"
         ARTIFACT_URL: "${{ github.server_url }}/${{ github.repository }}/suites/${{ env.SUITE_ID }}/artifacts/${{ env.ARTIFACT_ID }}"
